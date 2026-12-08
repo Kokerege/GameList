@@ -1,11 +1,15 @@
 #include "MainWindow.h"
+#include <QAction>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
@@ -50,7 +54,9 @@ QTableWidget* makeTable(const QStringList& headers) {
 
 }  // namespace
 
-MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
+MainWindow::MainWindow(const QString& dataPath, QWidget* parent)
+    : QMainWindow(parent), dataPath_(dataPath) {
+    setObjectName("MainWindow");
     setWindowTitle("Game List");
     resize(900, 600);
     buildUi();
@@ -105,6 +111,10 @@ void MainWindow::buildUi() {
     libraryTable_->setColumnWidth(1, 130);
     libraryTable_->setColumnWidth(2, 130);
     libraryTable_->setColumnWidth(3, 70);
+    bookmarksTable_ = makeTable({"Title", "Genre", "Year", "Platform"});
+    bookmarksTable_->setColumnWidth(0, 300);
+    bookmarksTable_->setColumnWidth(1, 160);
+    bookmarksTable_->setColumnWidth(2, 70);
     statsView_ = new QPlainTextEdit;
     statsView_->setReadOnly(true);
     QFont mono("Monospace");
@@ -113,6 +123,7 @@ void MainWindow::buildUi() {
 
     tabs_->addTab(exploreTable_, "Explore");
     tabs_->addTab(libraryTable_, "My Library");
+    tabs_->addTab(bookmarksTable_, "Bookmarks");
     tabs_->addTab(statsView_, "Statistics");
     root->addWidget(tabs_, 1);
 
@@ -131,6 +142,36 @@ void MainWindow::buildUi() {
 
     setCentralWidget(central);
 
+    // ---- File menu: import / export ----
+    auto* fileMenu = menuBar()->addMenu("&File");
+    auto* importAction = fileMenu->addAction("&Import CSV...");
+    importAction->setObjectName("importAction");
+    importAction->setShortcut(QKeySequence("Ctrl+I"));
+    auto* exportAction = fileMenu->addAction("&Export CSV...");
+    exportAction->setObjectName("exportAction");
+    exportAction->setShortcut(QKeySequence("Ctrl+E"));
+    fileMenu->addSeparator();
+    auto* exitAction = fileMenu->addAction("E&xit");
+    connect(importAction, &QAction::triggered, this, &MainWindow::onImport);
+    connect(exportAction, &QAction::triggered, this, &MainWindow::onExport);
+    connect(exitAction, &QAction::triggered, this, &QWidget::close);
+
+    // ---- object names (used by the GUI tests) ----
+    profileEdit_->setObjectName("profileEdit");
+    searchEdit_->setObjectName("searchEdit");
+    genreCombo_->setObjectName("genreCombo");
+    sortCombo_->setObjectName("sortCombo");
+    tabs_->setObjectName("tabs");
+    exploreTable_->setObjectName("exploreTable");
+    libraryTable_->setObjectName("libraryTable");
+    bookmarksTable_->setObjectName("bookmarksTable");
+    statsView_->setObjectName("statsView");
+    summaryLabel_->setObjectName("summaryLabel");
+    addBtn->setObjectName("addButton");
+    editBtn->setObjectName("editButton");
+    bookmarkBtn->setObjectName("bookmarkButton");
+    removeBtn->setObjectName("removeButton");
+
     connect(searchEdit_, &QLineEdit::textChanged, this, &MainWindow::refresh);
     connect(genreCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::refresh);
     connect(sortCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &MainWindow::refresh);
@@ -142,17 +183,26 @@ void MainWindow::buildUi() {
     connect(removeBtn, &QPushButton::clicked, this, &MainWindow::onRemove);
     connect(exploreTable_, &QTableWidget::cellDoubleClicked, this, [this] { onEdit(); });
     connect(libraryTable_, &QTableWidget::cellDoubleClicked, this, [this] { onEdit(); });
+    connect(bookmarksTable_, &QTableWidget::cellDoubleClicked, this, [this] { onEdit(); });
 }
 
 void MainWindow::loadData() {
-    const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
-    dataPath_ = QDir(dir).filePath("games.csv");
+    if (dataPath_.isEmpty()) {
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+        dataPath_ = QDir(dir).filePath("games.csv");
+    }
     try {
         const int n = FileManager::load(dataPath_, library_);
         statusBar()->showMessage(QString("Loaded %1 game(s) from %2").arg(n).arg(dataPath_), 5000);
     } catch (const GameException& e) {
-        QMessageBox::warning(this, "Could not load your games",
-                             e.message() + "\n\nThe file was not changed: " + dataPath_);
+        // Keep a copy of the damaged file: the next save would overwrite it.
+        const QString backup = FileManager::backupCorruptFile(dataPath_);
+        library_.clear();
+        QString text = e.message() + "\n\n";
+        text += backup.isEmpty() ? QString("The damaged file could not be copied.")
+                                 : QString("A copy of the damaged file was kept as:\n%1").arg(backup);
+        text += "\n\nThe app starts with an empty library.";
+        QMessageBox::warning(this, "Could not load your games", text);
     }
 }
 
@@ -198,6 +248,9 @@ void MainWindow::refresh() {
     fillExplore(library_.query(q));
     q.playedOnly = true;
     fillLibrary(library_.query(q));
+    q.playedOnly = false;
+    q.bookmarkedOnly = true;
+    fillBookmarks(library_.query(q));
 
     statsView_->setPlainText(Statistics::report(library_));
 
@@ -239,9 +292,24 @@ void MainWindow::fillLibrary(const std::vector<const Game*>& games) {
     }
 }
 
+void MainWindow::fillBookmarks(const std::vector<const Game*>& games) {
+    bookmarksTable_->setRowCount(0);
+    bookmarksTable_->setRowCount(static_cast<int>(games.size()));
+    int row = 0;
+    for (const Game* g : games) {
+        const auto center = Qt::AlignHCenter | Qt::AlignVCenter;
+        bookmarksTable_->setItem(row, 0, makeItem(g->title(), g));
+        bookmarksTable_->setItem(row, 1, makeItem(g->genre()));
+        bookmarksTable_->setItem(row, 2, makeItem(QString::number(g->releaseYear()), nullptr, center));
+        bookmarksTable_->setItem(row, 3, makeItem(g->platform() + " - " + g->platformDetail()));
+        ++row;
+    }
+}
+
 QTableWidget* MainWindow::currentTable() const {
     if (tabs_->currentWidget() == exploreTable_) return exploreTable_;
     if (tabs_->currentWidget() == libraryTable_) return libraryTable_;
+    if (tabs_->currentWidget() == bookmarksTable_) return bookmarksTable_;
     return nullptr;
 }
 
@@ -324,6 +392,46 @@ void MainWindow::onToggleBookmark() {
 
 void MainWindow::onProfileEdited() {
     QSettings().setValue("profile/name", profileEdit_->text().trimmed());
+}
+
+bool MainWindow::importFile(const QString& path) {
+    try {
+        const ImportResult r = FileManager::import(path, library_);
+        saveData();
+        refresh();
+        QMessageBox::information(this, "Import finished",
+                                 QString("Added %1 game(s).\nSkipped %2 game(s) that were already in your library.")
+                                     .arg(r.added).arg(r.skippedDuplicates));
+        return true;
+    } catch (const GameException& e) {
+        QMessageBox::warning(this, "Could not import file", e.message() + "\n\nNothing was changed.");
+        return false;
+    }
+}
+
+bool MainWindow::exportFile(const QString& path) {
+    try {
+        FileManager::save(path, library_);
+        statusBar()->showMessage(QString("Exported %1 game(s) to %2").arg(library_.size()).arg(path), 5000);
+        return true;
+    } catch (const GameException& e) {
+        QMessageBox::critical(this, "Could not export", e.message());
+        return false;
+    }
+}
+
+void MainWindow::onImport() {
+    const QString path = QFileDialog::getOpenFileName(this, "Import games from a CSV file", QString(),
+                                                      "CSV files (*.csv);;All files (*)");
+    if (!path.isEmpty()) importFile(path);
+}
+
+void MainWindow::onExport() {
+    QString path = QFileDialog::getSaveFileName(this, "Export games to a CSV file", "games_export.csv",
+                                                "CSV files (*.csv)");
+    if (path.isEmpty()) return;
+    if (QFileInfo(path).suffix().isEmpty()) path += ".csv";
+    exportFile(path);
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

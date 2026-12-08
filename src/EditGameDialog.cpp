@@ -38,6 +38,16 @@ EditGameDialog::EditGameDialog(QWidget* parent, const Game* existing) : QDialog(
     comment_->setPlaceholderText("Which part did you like the most?");
     comment_->setFixedHeight(90);
 
+    platform_->setObjectName("platformCombo");
+    title_->setObjectName("titleEdit");
+    genre_->setObjectName("genreEdit");
+    year_->setObjectName("yearSpin");
+    rating_->setObjectName("ratingSpin");
+    detail_->setObjectName("detailEdit");
+    played_->setObjectName("playedCheck");
+    bookmarked_->setObjectName("bookmarkedCheck");
+    comment_->setObjectName("commentEdit");
+
     auto* form = new QFormLayout;
     form->addRow("Platform:", platform_);
     form->addRow(detailLabel_, detail_);
