@@ -15,6 +15,7 @@ struct LibraryQuery {
     SortKey sortKey   = SortKey::Title;
     bool    ascending = true;
     bool    playedOnly = false;
+    bool    bookmarkedOnly = false;
 };
 
 // Owns every game. Games are stored as base-class smart pointers, so the
@@ -25,6 +26,7 @@ public:
     void replace(std::size_t index, std::unique_ptr<Game> game);
     void removeAt(std::size_t index);
     void clear() { games_.clear(); }
+    std::vector<std::unique_ptr<Game>> takeAll();               // empties the library and hands the games over
 
     std::size_t size() const  { return games_.size(); }
     bool empty() const        { return games_.empty(); }

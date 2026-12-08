@@ -36,6 +36,12 @@ void GameLibrary::removeAt(std::size_t index) {
     games_.erase(games_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
+std::vector<std::unique_ptr<Game>> GameLibrary::takeAll() {
+    std::vector<std::unique_ptr<Game>> taken = std::move(games_);
+    games_.clear();
+    return taken;
+}
+
 const Game& GameLibrary::at(std::size_t index) const {
     if (index >= games_.size()) throw NotFoundException("Game index out of range.");
     return *games_[index];
@@ -72,6 +78,7 @@ std::vector<const Game*> GameLibrary::query(const LibraryQuery& q) const {
     const QString needle = q.text.trimmed();
     auto result = filterIf([&](const Game& g) {
         if (q.playedOnly && !g.isPlayed()) return false;
+        if (q.bookmarkedOnly && !g.isBookmarked()) return false;
         if (!q.genre.isEmpty() && g.genre().compare(q.genre, Qt::CaseInsensitive) != 0) return false;
         if (needle.isEmpty()) return true;
         return g.title().contains(needle, Qt::CaseInsensitive)
